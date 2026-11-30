@@ -26,7 +26,12 @@ score() {
 }
 
 for clip in "${clips[@]}"; do
-    original="data/$clip.MOV"
+    # Accept any extension (.MOV for our clips, .avi/.mp4 for downloaded ones).
+    original="$(ls data/"$clip".* 2>/dev/null | head -1)"
+    if [ -z "$original" ]; then
+        echo "No file data/$clip.* found, skipping" >&2
+        continue
+    fi
     echo "== $clip"
 
     echo "$clip,original,$(score "$original" "$original")" >> "$csv"
