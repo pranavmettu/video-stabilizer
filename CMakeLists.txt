@@ -21,6 +21,8 @@ add_executable(stabilize
     src/kalman.cpp
     src/frame_warper.cpp
     src/metrics.cpp
+    src/video_motion.cpp
+    src/evaluate.cpp
 )
 
 target_include_directories(stabilize PRIVATE ${OpenCV_INCLUDE_DIRS})

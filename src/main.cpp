@@ -4,6 +4,7 @@
 //               [--side-by-side] [--trajectory-csv <file.csv>]   stabilize
 //   ./stabilize <video> --motion-csv <file.csv>                  per-frame motion
 //   ./stabilize <video> -o <out.mp4> --debug-tracks              draw tracked points
+//   ./stabilize <video> --evaluate [--reference <orig>]          score a video
 
 #include <fstream>
 #include <iostream>
@@ -14,15 +15,14 @@
 #include <opencv2/imgproc.hpp>
 #include <opencv2/videoio.hpp>
 
+#include "evaluate.hpp"
 #include "feature_tracker.hpp"
 #include "frame_warper.hpp"
 #include "kalman.hpp"
 #include "metrics.hpp"
 #include "motion_estimator.hpp"
 #include "trajectory.hpp"
-
-// Tracking runs on a shrunken frame because 1080x1920 is slow and not needed.
-const int kTrackingWidth = 480;
+#include "video_motion.hpp"
 
 struct Options {
     std::string input_path;
@@ -34,10 +34,20 @@ struct Options {
     int radius = 30;                  // moving-average window radius, in frames
     double kalman_q = 0.01;           // Kalman process noise (see kalman.hpp)
     double kalman_r = 100.0;          // Kalman measurement noise
-    double crop = 0.0;                // fraction of each edge zoomed away (0 = off)
+    double crop = 0.0;                // fraction of width/height zoomed away (0 = off)
     bool side_by_side = false;
     bool debug_tracks = false;
+    bool evaluate = false;            // score the input video instead of stabilizing it
+    std::string reference_path;       // original video for --evaluate (default: the input)
 };
+
+// MP4 output is lossy. For benchmarking we want exact pixels, so .mkv output is
+// written with the lossless FFV1 codec.
+int fourcc_for(const std::string& path) {
+    const bool lossless = path.size() >= 4 && path.substr(path.size() - 4) == ".mkv";
+    return lossless ? cv::VideoWriter::fourcc('F', 'F', 'V', '1')
+                    : cv::VideoWriter::fourcc('m', 'p', '4', 'v');
+}
 
 // Returns false if the arguments are unusable.
 bool parse_args(int argc, char** argv, Options& options) {
@@ -69,19 +79,16 @@ bool parse_args(int argc, char** argv, Options& options) {
             options.side_by_side = true;
         } else if (arg == "--debug-tracks") {
             options.debug_tracks = true;
+        } else if (arg == "--evaluate") {
+            options.evaluate = true;
+        } else if (arg == "--reference" && has_value) {
+            options.reference_path = argv[++i];
         } else {
             std::cerr << "Unknown or incomplete argument: " << arg << "\n";
             return false;
         }
     }
     return true;
-}
-
-cv::Mat shrink_to_tracking_size(const cv::Mat& frame) {
-    cv::Mat small_frame;
-    const int small_height = frame.rows * kTrackingWidth / frame.cols;
-    cv::resize(frame, small_frame, cv::Size(kTrackingWidth, small_height));
-    return small_frame;
 }
 
 // Tracks features between consecutive frames and draws them.
@@ -116,34 +123,6 @@ int draw_tracks(cv::VideoCapture& cap, cv::VideoWriter& writer, int out_width,
         gray.copyTo(previous_gray);  // copy, because `gray` is overwritten next loop
     }
     return written;
-}
-
-// Estimates the camera motion between every pair of consecutive frames.
-// Result has one Motion per frame: motions[i] is the motion from frame i-1 to
-// frame i, and motions[0] is all zeros (the first frame has no previous frame).
-// dx and dy are converted to FULL-resolution pixels (we track on a shrunken
-// frame but warp the full-size frame) and to rotation about the frame center.
-std::vector<Motion> estimate_all_motions(cv::VideoCapture& cap, int full_width) {
-    const double to_full_res = static_cast<double>(full_width) / kTrackingWidth;
-    FeatureTracker tracker;
-    MotionEstimator estimator;
-    std::vector<Motion> motions;
-    cv::Mat frame, gray, previous_gray;
-
-    while (cap.read(frame)) {
-        cv::cvtColor(shrink_to_tracking_size(frame), gray, cv::COLOR_BGR2GRAY);
-
-        Motion m;  // frame 0 stays "no motion"
-        if (!previous_gray.empty()) {
-            m = estimator.estimate(tracker.track(previous_gray, gray));
-            m.dx *= to_full_res;
-            m.dy *= to_full_res;
-            m = motion_about_point(m, frame.cols / 2.0, frame.rows / 2.0);
-        }
-        motions.push_back(m);
-        gray.copyTo(previous_gray);
-    }
-    return motions;
 }
 
 bool write_motion_csv(const std::vector<Motion>& motions, const std::string& path) {
@@ -224,7 +203,7 @@ int run_stabilize(const Options& options, cv::VideoCapture& cap, int width, int 
     }
 
     std::cout << "Pass 1: estimating motion...\n";
-    const std::vector<Motion> motions = estimate_all_motions(cap, width);
+    const std::vector<Motion> motions = estimate_all_motions(cap);
     if (!options.motion_csv_path.empty() &&
         !write_motion_csv(motions, options.motion_csv_path)) {
         return 1;
@@ -243,7 +222,7 @@ int run_stabilize(const Options& options, cv::VideoCapture& cap, int width, int 
     const int out_width = options.side_by_side ? (width / 2) * 2 : width;
     const int out_height = options.side_by_side ? height / 2 : height;
     cv::VideoWriter writer(options.output_path,
-                           cv::VideoWriter::fourcc('m', 'p', '4', 'v'), fps,
+                           fourcc_for(options.output_path), fps,
                            cv::Size(out_width, out_height));
     if (!writer.isOpened()) {
         std::cerr << "Could not open " << options.output_path << " for writing\n";
@@ -252,7 +231,8 @@ int run_stabilize(const Options& options, cv::VideoCapture& cap, int width, int 
 
     std::cout << "Pass 2: warping frames...\n";
     cv::VideoCapture cap_again(options.input_path);  // start over from frame 0
-    // --crop 0.1 removes 10% from each edge, so zoom in by 1 / (1 - 0.1).
+    // --crop 0.1 keeps 90% of the width and height (5% trimmed per side),
+    // so zoom in by 1 / (1 - 0.1).
     const double zoom = 1.0 / (1.0 - options.crop);
     const int written = write_stabilized_video(cap_again, writer, raw, smooth,
                                                options.side_by_side, zoom);
@@ -267,8 +247,24 @@ int main(int argc, char** argv) {
                   << " [--smoother avg|kalman] [--radius N] [--q Q] [--r R]"
                   << " [--crop 0.1] [--side-by-side]"
                   << " [--trajectory-csv <file>] [--motion-csv <file>]"
-                  << " [--debug-tracks]\n";
+                  << " [--debug-tracks]\n"
+                  << "       " << argv[0]
+                  << " <stabilized video> --evaluate [--reference <original video>]\n";
         return 1;
+    }
+
+    // Score a video: prints "itf_db,stability,cropping_ratio" on one line.
+    if (options.evaluate) {
+        const std::string reference =
+            options.reference_path.empty() ? options.input_path : options.reference_path;
+        const EvaluationResult result = evaluate_video(options.input_path, reference);
+        if (!result.ok) {
+            return 1;
+        }
+        std::cout << "itf_db,stability,cropping_ratio\n"
+                  << result.itf << ',' << result.stability << ',' << result.cropping_ratio
+                  << "\n";
+        return 0;
     }
 
     cv::VideoCapture cap(options.input_path);
@@ -299,7 +295,7 @@ int main(int argc, char** argv) {
 
     // Motion CSV only (no -o video): handy for plotting.
     if (!options.motion_csv_path.empty() && !options.output_given) {
-        const std::vector<Motion> motions = estimate_all_motions(cap, width);
+        const std::vector<Motion> motions = estimate_all_motions(cap);
         if (!write_motion_csv(motions, options.motion_csv_path)) {
             return 1;
         }

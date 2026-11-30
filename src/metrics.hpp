@@ -2,7 +2,19 @@
 
 #pragma once
 
+#include <vector>
+
 #include <opencv2/core.hpp>
+
+#include "trajectory.hpp"  // for TrajectoryPoint
+
+// Stability score of a camera path (from the video-stabilization benchmark of
+// Liu et al.): take the frequency spectrum of the path and measure the share of
+// energy in the lowest frequencies (the 1st to 6th, skipping the constant
+// offset). Smooth, slow camera motion puts nearly all its energy there, so a
+// score near 1 means steady; shake adds high-frequency energy and lowers it.
+// Computed for x, y and angle separately; returns the worst (smallest) of the three.
+double stability_score(const std::vector<TrajectoryPoint>& trajectory);
 
 // Peak signal-to-noise ratio between two same-size images, in dB.
 // Higher = the images are more alike.
