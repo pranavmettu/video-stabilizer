@@ -16,6 +16,7 @@
 
 #include "feature_tracker.hpp"
 #include "frame_warper.hpp"
+#include "kalman.hpp"
 #include "metrics.hpp"
 #include "motion_estimator.hpp"
 #include "trajectory.hpp"
@@ -31,6 +32,9 @@ struct Options {
     std::string trajectory_csv_path;  // empty = not requested
     std::string smoother = "avg";
     int radius = 30;                  // moving-average window radius, in frames
+    double kalman_q = 0.01;           // Kalman process noise (see kalman.hpp)
+    double kalman_r = 100.0;          // Kalman measurement noise
+    double crop = 0.0;                // fraction of each edge zoomed away (0 = off)
     bool side_by_side = false;
     bool debug_tracks = false;
 };
@@ -55,6 +59,12 @@ bool parse_args(int argc, char** argv, Options& options) {
             options.smoother = argv[++i];
         } else if (arg == "--radius" && has_value) {
             options.radius = std::stoi(argv[++i]);
+        } else if (arg == "--q" && has_value) {
+            options.kalman_q = std::stod(argv[++i]);
+        } else if (arg == "--r" && has_value) {
+            options.kalman_r = std::stod(argv[++i]);
+        } else if (arg == "--crop" && has_value) {
+            options.crop = std::stod(argv[++i]);
         } else if (arg == "--side-by-side") {
             options.side_by_side = true;
         } else if (arg == "--debug-tracks") {
@@ -172,7 +182,7 @@ bool write_trajectory_csv(const std::vector<TrajectoryPoint>& raw,
 int write_stabilized_video(cv::VideoCapture& cap, cv::VideoWriter& writer,
                           const std::vector<TrajectoryPoint>& raw,
                           const std::vector<TrajectoryPoint>& smooth,
-                          bool side_by_side) {
+                          bool side_by_side, double zoom) {
     cv::Mat frame;
     size_t i = 0;
     InterframeFidelity itf_before, itf_after;  // measured in memory, before encoding
@@ -181,7 +191,7 @@ int write_stabilized_video(cv::VideoCapture& cap, cv::VideoWriter& writer,
         const double dx = smooth[i].x - raw[i].x;
         const double dy = smooth[i].y - raw[i].y;
         const double da = smooth[i].angle - raw[i].angle;
-        cv::Mat stable = warp_frame(frame, dx, dy, da);
+        cv::Mat stable = warp_frame(frame, dx, dy, da, zoom);
         itf_before.add(frame);
         itf_after.add(stable);
 
@@ -204,9 +214,12 @@ int write_stabilized_video(cv::VideoCapture& cap, cv::VideoWriter& writer,
 
 int run_stabilize(const Options& options, cv::VideoCapture& cap, int width, int height,
                   double fps) {
-    if (options.smoother != "avg") {
-        std::cerr << "Smoother '" << options.smoother << "' is not available yet "
-                  << "(only 'avg'; 'kalman' comes in Week 4)\n";
+    if (options.smoother != "avg" && options.smoother != "kalman") {
+        std::cerr << "Unknown smoother '" << options.smoother << "' (use avg or kalman)\n";
+        return 1;
+    }
+    if (options.crop < 0.0 || options.crop >= 0.5) {
+        std::cerr << "--crop must be between 0 and 0.5\n";
         return 1;
     }
 
@@ -219,7 +232,9 @@ int run_stabilize(const Options& options, cv::VideoCapture& cap, int width, int 
 
     const std::vector<TrajectoryPoint> raw = accumulate_trajectory(motions);
     const std::vector<TrajectoryPoint> smooth =
-        smooth_moving_average(raw, options.radius);
+        options.smoother == "kalman"
+            ? smooth_kalman(raw, options.kalman_q, options.kalman_r)
+            : smooth_moving_average(raw, options.radius);
     if (!options.trajectory_csv_path.empty() &&
         !write_trajectory_csv(raw, smooth, options.trajectory_csv_path)) {
         return 1;
@@ -237,8 +252,10 @@ int run_stabilize(const Options& options, cv::VideoCapture& cap, int width, int 
 
     std::cout << "Pass 2: warping frames...\n";
     cv::VideoCapture cap_again(options.input_path);  // start over from frame 0
+    // --crop 0.1 removes 10% from each edge, so zoom in by 1 / (1 - 0.1).
+    const double zoom = 1.0 / (1.0 - options.crop);
     const int written = write_stabilized_video(cap_again, writer, raw, smooth,
-                                               options.side_by_side);
+                                               options.side_by_side, zoom);
     std::cout << "Wrote " << written << " frames to " << options.output_path << "\n";
     return 0;
 }
@@ -247,7 +264,8 @@ int main(int argc, char** argv) {
     Options options;
     if (!parse_args(argc, argv, options)) {
         std::cerr << "Usage: " << argv[0] << " <input video> [-o <out.mp4>]"
-                  << " [--smoother avg] [--radius N] [--side-by-side]"
+                  << " [--smoother avg|kalman] [--radius N] [--q Q] [--r R]"
+                  << " [--crop 0.1] [--side-by-side]"
                   << " [--trajectory-csv <file>] [--motion-csv <file>]"
                   << " [--debug-tracks]\n";
         return 1;

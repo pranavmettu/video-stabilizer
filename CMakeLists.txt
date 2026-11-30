@@ -18,6 +18,7 @@ add_executable(stabilize
     src/feature_tracker.cpp
     src/motion_estimator.cpp
     src/trajectory.cpp
+    src/kalman.cpp
     src/frame_warper.cpp
     src/metrics.cpp
 )
