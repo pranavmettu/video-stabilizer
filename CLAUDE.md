@@ -24,9 +24,13 @@ A portfolio-quality C++ video stabilizer (see `PLAN.md` for the week-by-week pla
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 cmake --build build -j
 ./build/stabilize data/<clip>.MOV -o results/<clip>_stable.mp4 [--smoother avg|kalman] [--side-by-side] [--crop 0.1]
+./build/stabilize --webcam                       # live, Kalman only; q or Esc to quit
+ctest --test-dir build --output-on-failure       # unit tests (tests/test_stabilizer.cpp)
+scripts/run_benchmarks.sh [clips...]             # writes results/results.csv and results.md
 ```
 
 ## Stack
-- OpenCV 5 (Homebrew; note some functions moved headers, e.g. `goodFeaturesToTrack` is in `opencv2/features.hpp`, `estimateAffinePartial2D` in `opencv2/geometry.hpp`), Eigen, C++17, CMake
+- OpenCV 5 (Homebrew; note some functions moved headers, e.g. `goodFeaturesToTrack` is in `opencv2/features.hpp`, `estimateAffinePartial2D` in `opencv2/geometry.hpp`), C++17, CMake. Eigen is not used.
 - Python (matplotlib, pandas) only for plotting scripts in `scripts/`; use the `.venv/` virtual environment
-- ffmpeg (Homebrew) for the `vidstab` comparison baseline (the current Homebrew build lacks the `vidstab` filter; sort this out in Week 5)
+- `ffmpeg-full` (Homebrew, keg-only at `/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg`) for the `vidstab` comparison baseline; the regular `ffmpeg` lacks the filter
+- Tests: plain-assert executable `tests/test_stabilizer.cpp` run through CTest (no GoogleTest dependency)

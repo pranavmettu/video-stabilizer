@@ -1,7 +1,9 @@
 // main.cpp: command-line entry point.
 //
-//   ./stabilize <video> -o <out.mp4> [--smoother avg] [--radius 30]
+//   ./stabilize <video> -o <out.mp4> [--smoother avg|kalman] [--radius 30] [--crop 0.1]
 //               [--side-by-side] [--trajectory-csv <file.csv>]   stabilize
+//   ./stabilize --webcam [--crop 0.1] [-o <recording.mp4>]       live, from the camera
+//   ./stabilize <video> --live [--no-display] [--max-frames N]   live mode on a file
 //   ./stabilize <video> --motion-csv <file.csv>                  per-frame motion
 //   ./stabilize <video> -o <out.mp4> --debug-tracks              draw tracked points
 //   ./stabilize <video> --evaluate [--reference <orig>]          score a video

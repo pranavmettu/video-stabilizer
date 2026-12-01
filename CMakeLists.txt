@@ -11,10 +11,9 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # Find OpenCV (installed by Homebrew). This sets OpenCV_INCLUDE_DIRS and OpenCV_LIBS.
 find_package(OpenCV REQUIRED)
 
-# Build one program called "stabilize" from these source files.
-# As we add files (feature_tracker.cpp, ...), we list them here.
-add_executable(stabilize
-    src/main.cpp
+# Everything except main() goes into one library, so the program and the tests
+# share the same compiled code.
+add_library(stabilizer_core STATIC
     src/feature_tracker.cpp
     src/motion_estimator.cpp
     src/trajectory.cpp
@@ -25,9 +24,20 @@ add_executable(stabilize
     src/evaluate.cpp
     src/live.cpp
 )
-
-target_include_directories(stabilize PRIVATE ${OpenCV_INCLUDE_DIRS})
-target_link_libraries(stabilize PRIVATE ${OpenCV_LIBS})
+target_include_directories(stabilizer_core PUBLIC src ${OpenCV_INCLUDE_DIRS})
+target_link_libraries(stabilizer_core PUBLIC ${OpenCV_LIBS})
 
 # Turn on helpful compiler warnings.
+target_compile_options(stabilizer_core PRIVATE -Wall -Wextra)
+
+# The command-line program: ./build/stabilize
+add_executable(stabilize src/main.cpp)
+target_link_libraries(stabilize PRIVATE stabilizer_core)
 target_compile_options(stabilize PRIVATE -Wall -Wextra)
+
+# Unit tests: run with  ctest --test-dir build --output-on-failure
+enable_testing()
+add_executable(test_stabilizer tests/test_stabilizer.cpp)
+target_link_libraries(test_stabilizer PRIVATE stabilizer_core)
+target_compile_options(test_stabilizer PRIVATE -Wall -Wextra)
+add_test(NAME stabilizer_unit_tests COMMAND test_stabilizer)
