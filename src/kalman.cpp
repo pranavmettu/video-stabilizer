@@ -60,26 +60,33 @@ double KalmanFilter1D::update(double measured_position) {
     return position_;
 }
 
+TrajectoryKalman::TrajectoryKalman(double process_noise, double measurement_noise)
+    : filter_x_(process_noise, measurement_noise),
+      filter_y_(process_noise, measurement_noise),
+      // The angle is in radians, so shrink its noise to match the pixel units.
+      filter_angle_(process_noise / (kPixelsPerRadian * kPixelsPerRadian),
+                    measurement_noise / (kPixelsPerRadian * kPixelsPerRadian)) {}
+
+TrajectoryPoint TrajectoryKalman::update(const TrajectoryPoint& measured) {
+    TrajectoryPoint out;
+    out.x = filter_x_.update(measured.x);
+    out.y = filter_y_.update(measured.y);
+    out.angle = filter_angle_.update(measured.angle);
+    // The zoom path is left as measured (no zoom correction). A causal filter
+    // cannot tell a real zoom from jitter, and smoothing it made results worse
+    // (it lags behind the zoom). The moving average does smooth the zoom.
+    out.log_scale = measured.log_scale;
+    return out;
+}
+
 std::vector<TrajectoryPoint> smooth_kalman(const std::vector<TrajectoryPoint>& trajectory,
                                            double process_noise,
                                            double measurement_noise) {
-    const double angle_scale = 1.0 / (kPixelsPerRadian * kPixelsPerRadian);
-    KalmanFilter1D filter_x(process_noise, measurement_noise);
-    KalmanFilter1D filter_y(process_noise, measurement_noise);
-    KalmanFilter1D filter_angle(process_noise * angle_scale, measurement_noise * angle_scale);
-
+    TrajectoryKalman filter(process_noise, measurement_noise);
     std::vector<TrajectoryPoint> smoothed;
     smoothed.reserve(trajectory.size());
     for (const TrajectoryPoint& point : trajectory) {
-        TrajectoryPoint out;
-        out.x = filter_x.update(point.x);
-        out.y = filter_y.update(point.y);
-        out.angle = filter_angle.update(point.angle);
-        // The zoom path is left as measured (no zoom correction). A causal filter
-        // cannot tell a real zoom from jitter, and smoothing it made results worse
-        // (it lags behind the zoom). The moving average does smooth the zoom.
-        out.log_scale = point.log_scale;
-        smoothed.push_back(out);
+        smoothed.push_back(filter.update(point));
     }
     return smoothed;
 }

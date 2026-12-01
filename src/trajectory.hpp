@@ -27,6 +27,10 @@ struct TrajectoryPoint {
 // adds nothing to the running sum: the path just stays put for that frame.
 std::vector<TrajectoryPoint> accumulate_trajectory(const std::vector<Motion>& motions);
 
+// Adds one frame's motion to a running camera position (one step of the sum above).
+// Used by accumulate_trajectory and by the live webcam loop, which has no full list.
+TrajectoryPoint add_motion(const TrajectoryPoint& total, const Motion& motion);
+
 // Smooths the path with a moving average. Each output point is the average of
 // the input points within `radius` frames on either side (a window of
 // 2*radius + 1 frames). The result has the same length as `trajectory`.

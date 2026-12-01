@@ -15,15 +15,21 @@ std::vector<TrajectoryPoint> accumulate_trajectory(const std::vector<Motion>& mo
     // two video frames.)
     TrajectoryPoint total;
     for (const Motion& m : motions) {
-        total.x += m.dx;
-        total.y += m.dy;
-        total.angle += m.da;
-        // Scale multiplies from frame to frame, so its log adds. An invalid Motion
-        // has scale 1 (log = 0), so it adds nothing, like the other fields.
-        total.log_scale += std::log(m.scale);
+        total = add_motion(total, m);
         trajectory.push_back(total);
     }
     return trajectory;
+}
+
+TrajectoryPoint add_motion(const TrajectoryPoint& total, const Motion& motion) {
+    TrajectoryPoint result = total;
+    result.x += motion.dx;
+    result.y += motion.dy;
+    result.angle += motion.da;
+    // Scale multiplies from frame to frame, so its log adds. An invalid Motion
+    // has scale 1 (log = 0), so it adds nothing, like the other fields.
+    result.log_scale += std::log(motion.scale);
+    return result;
 }
 
 std::vector<TrajectoryPoint> smooth_moving_average(

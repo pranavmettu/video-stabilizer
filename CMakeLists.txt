@@ -23,6 +23,7 @@ add_executable(stabilize
     src/metrics.cpp
     src/video_motion.cpp
     src/evaluate.cpp
+    src/live.cpp
 )
 
 target_include_directories(stabilize PRIVATE ${OpenCV_INCLUDE_DIRS})

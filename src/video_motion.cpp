@@ -4,7 +4,6 @@
 
 #include <opencv2/imgproc.hpp>
 
-#include "feature_tracker.hpp"
 
 cv::Mat shrink_to_tracking_size(const cv::Mat& frame) {
     cv::Mat small_frame;
@@ -13,32 +12,35 @@ cv::Mat shrink_to_tracking_size(const cv::Mat& frame) {
     return small_frame;
 }
 
+Motion FrameMotionTracker::next(const cv::Mat& frame, double center_fraction) {
+    // Optionally look at only the middle of the frame.
+    cv::Mat view = frame;
+    if (center_fraction < 1.0) {
+        const int w = static_cast<int>(frame.cols * center_fraction);
+        const int h = static_cast<int>(frame.rows * center_fraction);
+        view = frame(cv::Rect((frame.cols - w) / 2, (frame.rows - h) / 2, w, h));
+    }
+    cv::Mat gray;
+    cv::cvtColor(shrink_to_tracking_size(view), gray, cv::COLOR_BGR2GRAY);
+
+    Motion m;  // the first frame stays "no motion"
+    if (!previous_gray_.empty()) {
+        const double to_full_res = static_cast<double>(view.cols) / kTrackingWidth;
+        m = estimator_.estimate(tracker_.track(previous_gray_, gray));
+        m.dx *= to_full_res;
+        m.dy *= to_full_res;
+        m = motion_about_point(m, view.cols / 2.0, view.rows / 2.0);
+    }
+    previous_gray_ = gray;  // `gray` is a fresh Mat each call, so sharing is safe
+    return m;
+}
+
 std::vector<Motion> estimate_all_motions(cv::VideoCapture& cap, double center_fraction) {
-    FeatureTracker tracker;
-    MotionEstimator estimator;
+    FrameMotionTracker tracker;
     std::vector<Motion> motions;
-    cv::Mat frame, gray, previous_gray;
-
+    cv::Mat frame;
     while (cap.read(frame)) {
-        // Optionally look at only the middle of the frame.
-        cv::Mat view = frame;
-        if (center_fraction < 1.0) {
-            const int w = static_cast<int>(frame.cols * center_fraction);
-            const int h = static_cast<int>(frame.rows * center_fraction);
-            view = frame(cv::Rect((frame.cols - w) / 2, (frame.rows - h) / 2, w, h));
-        }
-        cv::cvtColor(shrink_to_tracking_size(view), gray, cv::COLOR_BGR2GRAY);
-
-        Motion m;  // frame 0 stays "no motion"
-        if (!previous_gray.empty()) {
-            const double to_full_res = static_cast<double>(view.cols) / kTrackingWidth;
-            m = estimator.estimate(tracker.track(previous_gray, gray));
-            m.dx *= to_full_res;
-            m.dy *= to_full_res;
-            m = motion_about_point(m, view.cols / 2.0, view.rows / 2.0);
-        }
-        motions.push_back(m);
-        gray.copyTo(previous_gray);  // copy, because `gray` is overwritten next loop
+        motions.push_back(tracker.next(frame, center_fraction));
     }
     return motions;
 }

@@ -38,6 +38,21 @@ private:
     double p00_ = 1.0, p01_ = 0.0, p10_ = 0.0, p11_ = 1.0;
 };
 
+// Filters a camera path one point at a time: three KalmanFilter1D (x, y, angle).
+// Because the filter is causal, feeding points as they arrive gives exactly the
+// same answers as smooth_kalman below. This is what the webcam mode uses.
+class TrajectoryKalman {
+public:
+    TrajectoryKalman(double process_noise, double measurement_noise);
+
+    // Feed the newest camera position; returns the smoothed position.
+    // log_scale is passed through unchanged (see smooth_kalman).
+    TrajectoryPoint update(const TrajectoryPoint& measured);
+
+private:
+    KalmanFilter1D filter_x_, filter_y_, filter_angle_;
+};
+
 // Runs one KalmanFilter1D each for x, y and angle over the whole path.
 // Same length as the input. The log scale is passed through unchanged. The angle (radians) is rescaled internally so the
 // same Q and R values mean about the same thing for angle as for pixels.

@@ -20,6 +20,7 @@
 #include "feature_tracker.hpp"
 #include "frame_warper.hpp"
 #include "kalman.hpp"
+#include "live.hpp"
 #include "metrics.hpp"
 #include "motion_estimator.hpp"
 #include "trajectory.hpp"
@@ -35,10 +36,16 @@ struct Options {
     int radius = 30;                  // moving-average window radius, in frames
     double kalman_q = 0.01;           // Kalman process noise (see kalman.hpp)
     double kalman_r = 100.0;          // Kalman measurement noise
+    bool crop_given = false;          // did the user pass --crop?
     double crop = 0.0;                // fraction of width/height zoomed away (0 = off)
     bool side_by_side = false;
     bool smooth_scale = true;  // --no-scale-smoothing turns it off (for comparisons)
     bool debug_tracks = false;
+    bool webcam = false;              // live mode from the camera
+    bool live = false;                // live mode from the input video file (for testing)
+    int camera_index = 0;             // which camera, for --webcam
+    bool no_display = false;          // live mode without a window (timing runs)
+    int max_frames = 0;               // live mode: stop after N frames (0 = no limit)
     bool evaluate = false;            // score the input video instead of stabilizing it
     std::string reference_path;       // original video for --evaluate (default: the input)
 };
@@ -56,8 +63,13 @@ bool parse_args(int argc, char** argv, Options& options) {
     if (argc < 2) {
         return false;
     }
-    options.input_path = argv[1];
-    for (int i = 2; i < argc; ++i) {
+    // The first argument is the input video, unless it is a flag (e.g. --webcam).
+    int first_flag = 1;
+    if (argv[1][0] != '-') {
+        options.input_path = argv[1];
+        first_flag = 2;
+    }
+    for (int i = first_flag; i < argc; ++i) {
         const std::string arg = argv[i];
         const bool has_value = i + 1 < argc;
         if (arg == "-o" && has_value) {
@@ -77,10 +89,21 @@ bool parse_args(int argc, char** argv, Options& options) {
             options.kalman_r = std::stod(argv[++i]);
         } else if (arg == "--crop" && has_value) {
             options.crop = std::stod(argv[++i]);
+            options.crop_given = true;
         } else if (arg == "--side-by-side") {
             options.side_by_side = true;
         } else if (arg == "--no-scale-smoothing") {
             options.smooth_scale = false;
+        } else if (arg == "--webcam") {
+            options.webcam = true;
+        } else if (arg == "--camera" && has_value) {
+            options.camera_index = std::stoi(argv[++i]);
+        } else if (arg == "--live") {
+            options.live = true;
+        } else if (arg == "--no-display") {
+            options.no_display = true;
+        } else if (arg == "--max-frames" && has_value) {
+            options.max_frames = std::stoi(argv[++i]);
         } else if (arg == "--debug-tracks") {
             options.debug_tracks = true;
         } else if (arg == "--evaluate") {
@@ -92,7 +115,45 @@ bool parse_args(int argc, char** argv, Options& options) {
             return false;
         }
     }
+    if (options.input_path.empty() && !options.webcam) {
+        return false;  // nothing to read from
+    }
     return true;
+}
+
+// Live mode: stabilize the camera (or a file, with --live) frame by frame.
+int run_live_mode(const Options& options) {
+    cv::VideoCapture source;
+    if (options.webcam) {
+        // On a Mac the first run asks for camera permission (see README / PLAN Week 6).
+        source.open(options.camera_index, cv::CAP_AVFOUNDATION);
+        if (!source.isOpened()) {
+            std::cerr << "Could not open camera " << options.camera_index << ".\n"
+                      << "On macOS: System Settings > Privacy & Security > Camera, allow\n"
+                      << "your terminal (or VS Code), then run this again.\n";
+            return 1;
+        }
+        source.set(cv::CAP_PROP_FRAME_WIDTH, 1280);   // ask for 720p; the camera may differ
+        source.set(cv::CAP_PROP_FRAME_HEIGHT, 720);
+    } else if (!source.open(options.input_path)) {
+        std::cerr << "Could not open " << options.input_path << "\n";
+        return 1;
+    }
+    std::cout << "Live mode (Kalman smoother). Camera/video size: "
+              << source.get(cv::CAP_PROP_FRAME_WIDTH) << "x"
+              << source.get(cv::CAP_PROP_FRAME_HEIGHT) << "\n";
+
+    LiveOptions live;
+    live.kalman_q = options.kalman_q;
+    live.kalman_r = options.kalman_r;
+    live.crop = options.crop_given ? options.crop : 0.1;  // hide borders by default
+    live.is_camera = options.webcam;
+    live.show_window = !options.no_display;
+    live.max_frames = options.max_frames;
+    if (options.output_given) {
+        live.record_path = options.output_path;
+    }
+    return run_live(source, live);
 }
 
 // Tracks features between consecutive frames and draws them.
@@ -259,6 +320,10 @@ int main(int argc, char** argv) {
                   << " [--trajectory-csv <file>] [--motion-csv <file>]"
                   << " [--debug-tracks]\n"
                   << "       " << argv[0]
+                  << " --webcam [--camera N] [--q Q] [--r R] [--crop 0.1] [-o <recording.mp4>]\n"
+                  << "       " << argv[0]
+                  << " <video> --live [--no-display] [--max-frames N]  (live mode on a file)\n"
+                  << "       " << argv[0]
                   << " <stabilized video> --evaluate [--reference <original video>]\n";
         return 1;
     }
@@ -275,6 +340,10 @@ int main(int argc, char** argv) {
                   << result.itf << ',' << result.stability << ',' << result.cropping_ratio
                   << "\n";
         return 0;
+    }
+
+    if (options.webcam || options.live) {
+        return run_live_mode(options);
     }
 
     cv::VideoCapture cap(options.input_path);
