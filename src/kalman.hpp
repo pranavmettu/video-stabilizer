@@ -39,7 +39,7 @@ private:
 };
 
 // Runs one KalmanFilter1D each for x, y and angle over the whole path.
-// Same length as the input. The angle (radians) is rescaled internally so the
+// Same length as the input. The log scale is passed through unchanged. The angle (radians) is rescaled internally so the
 // same Q and R values mean about the same thing for angle as for pixels.
 std::vector<TrajectoryPoint> smooth_kalman(const std::vector<TrajectoryPoint>& trajectory,
                                            double process_noise,

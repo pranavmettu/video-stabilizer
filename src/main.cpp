@@ -6,6 +6,7 @@
 //   ./stabilize <video> -o <out.mp4> --debug-tracks              draw tracked points
 //   ./stabilize <video> --evaluate [--reference <orig>]          score a video
 
+#include <cmath>
 #include <fstream>
 #include <iostream>
 #include <string>
@@ -36,6 +37,7 @@ struct Options {
     double kalman_r = 100.0;          // Kalman measurement noise
     double crop = 0.0;                // fraction of width/height zoomed away (0 = off)
     bool side_by_side = false;
+    bool smooth_scale = true;  // --no-scale-smoothing turns it off (for comparisons)
     bool debug_tracks = false;
     bool evaluate = false;            // score the input video instead of stabilizing it
     std::string reference_path;       // original video for --evaluate (default: the input)
@@ -77,6 +79,8 @@ bool parse_args(int argc, char** argv, Options& options) {
             options.crop = std::stod(argv[++i]);
         } else if (arg == "--side-by-side") {
             options.side_by_side = true;
+        } else if (arg == "--no-scale-smoothing") {
+            options.smooth_scale = false;
         } else if (arg == "--debug-tracks") {
             options.debug_tracks = true;
         } else if (arg == "--evaluate") {
@@ -148,10 +152,11 @@ bool write_trajectory_csv(const std::vector<TrajectoryPoint>& raw,
         std::cerr << "Could not open " << path << " for writing\n";
         return false;
     }
-    csv << "frame,raw_x,raw_y,raw_a,smooth_x,smooth_y,smooth_a\n";
+    csv << "frame,raw_x,raw_y,raw_a,smooth_x,smooth_y,smooth_a,raw_logs,smooth_logs\n";
     for (size_t i = 0; i < raw.size(); ++i) {
         csv << i << ',' << raw[i].x << ',' << raw[i].y << ',' << raw[i].angle << ','
-            << smooth[i].x << ',' << smooth[i].y << ',' << smooth[i].angle << '\n';
+            << smooth[i].x << ',' << smooth[i].y << ',' << smooth[i].angle << ','
+            << raw[i].log_scale << ',' << smooth[i].log_scale << '\n';
     }
     return true;
 }
@@ -161,7 +166,7 @@ bool write_trajectory_csv(const std::vector<TrajectoryPoint>& raw,
 int write_stabilized_video(cv::VideoCapture& cap, cv::VideoWriter& writer,
                           const std::vector<TrajectoryPoint>& raw,
                           const std::vector<TrajectoryPoint>& smooth,
-                          bool side_by_side, double zoom) {
+                          bool side_by_side, double zoom, bool smooth_scale) {
     cv::Mat frame;
     size_t i = 0;
     InterframeFidelity itf_before, itf_after;  // measured in memory, before encoding
@@ -170,7 +175,11 @@ int write_stabilized_video(cv::VideoCapture& cap, cv::VideoWriter& writer,
         const double dx = smooth[i].x - raw[i].x;
         const double dy = smooth[i].y - raw[i].y;
         const double da = smooth[i].angle - raw[i].angle;
-        cv::Mat stable = warp_frame(frame, dx, dy, da, zoom);
+        // Zoom correction: undo the shaky zoom, keep the smooth zoom. Logs subtract
+        // to a ratio once we undo the log with exp(). Multiplied into the crop zoom.
+        const double zoom_fix =
+            smooth_scale ? std::exp(smooth[i].log_scale - raw[i].log_scale) : 1.0;
+        cv::Mat stable = warp_frame(frame, dx, dy, da, zoom * zoom_fix);
         itf_before.add(frame);
         itf_after.add(stable);
 
@@ -235,7 +244,8 @@ int run_stabilize(const Options& options, cv::VideoCapture& cap, int width, int 
     // so zoom in by 1 / (1 - 0.1).
     const double zoom = 1.0 / (1.0 - options.crop);
     const int written = write_stabilized_video(cap_again, writer, raw, smooth,
-                                               options.side_by_side, zoom);
+                                               options.side_by_side, zoom,
+                                               options.smooth_scale);
     std::cout << "Wrote " << written << " frames to " << options.output_path << "\n";
     return 0;
 }
@@ -245,7 +255,7 @@ int main(int argc, char** argv) {
     if (!parse_args(argc, argv, options)) {
         std::cerr << "Usage: " << argv[0] << " <input video> [-o <out.mp4>]"
                   << " [--smoother avg|kalman] [--radius N] [--q Q] [--r R]"
-                  << " [--crop 0.1] [--side-by-side]"
+                  << " [--crop 0.1] [--side-by-side] [--no-scale-smoothing]"
                   << " [--trajectory-csv <file>] [--motion-csv <file>]"
                   << " [--debug-tracks]\n"
                   << "       " << argv[0]

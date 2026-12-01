@@ -75,6 +75,10 @@ std::vector<TrajectoryPoint> smooth_kalman(const std::vector<TrajectoryPoint>& t
         out.x = filter_x.update(point.x);
         out.y = filter_y.update(point.y);
         out.angle = filter_angle.update(point.angle);
+        // The zoom path is left as measured (no zoom correction). A causal filter
+        // cannot tell a real zoom from jitter, and smoothing it made results worse
+        // (it lags behind the zoom). The moving average does smooth the zoom.
+        out.log_scale = point.log_scale;
         smoothed.push_back(out);
     }
     return smoothed;

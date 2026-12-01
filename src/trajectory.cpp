@@ -3,6 +3,7 @@
 #include "trajectory.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 std::vector<TrajectoryPoint> accumulate_trajectory(const std::vector<Motion>& motions) {
     std::vector<TrajectoryPoint> trajectory;
@@ -17,6 +18,9 @@ std::vector<TrajectoryPoint> accumulate_trajectory(const std::vector<Motion>& mo
         total.x += m.dx;
         total.y += m.dy;
         total.angle += m.da;
+        // Scale multiplies from frame to frame, so its log adds. An invalid Motion
+        // has scale 1 (log = 0), so it adds nothing, like the other fields.
+        total.log_scale += std::log(m.scale);
         trajectory.push_back(total);
     }
     return trajectory;
@@ -37,11 +41,13 @@ std::vector<TrajectoryPoint> smooth_moving_average(
             sum.x += trajectory[j].x;
             sum.y += trajectory[j].y;
             sum.angle += trajectory[j].angle;
+            sum.log_scale += trajectory[j].log_scale;
         }
         const double count = last - first + 1;
         smoothed[i].x = sum.x / count;
         smoothed[i].y = sum.y / count;
         smoothed[i].angle = sum.angle / count;
+        smoothed[i].log_scale = sum.log_scale / count;
     }
     return smoothed;
 }
